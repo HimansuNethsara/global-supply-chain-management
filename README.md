@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong>GlobalTrade</strong> is an enterprise-grade Jakarta EE web application for comprehensive logistics and supply-chain management. It features role-based dashboards, EJB-driven business logic, and complex relational data mapping.
+  <strong>GlobalTrade</strong> is a Jakarta EE-based enterprise supply-chain management system for comprehensive logistics. It features role-specific dashboards, container-managed transaction processing, automated EJB scheduling, and Hibernate-based relational persistence.
 </p>
 
 ---
@@ -19,27 +19,55 @@
 
 **GlobalTrade** is a robust, request-driven web application designed to coordinate complex supply-chain operations. It manages customers, vendors, carriers, warehouses, inventory, orders, shipments, and customs operations.
 
-The system provides strictly separated, role-based workflows tailored for Logistics Coordinators, Customs Agents, Warehouse Managers, Vendor Representatives, and Customers, ensuring data integrity, security, and operational transparency.
+The system provides strictly separated, role-based workflows tailored for Logistics Coordinators, Customs Agents, Warehouse Managers, Vendor Representatives, and Customers, ensuring data integrity and operational transparency.
+
+## 🔄 Core Workflow
+
+The system connects multiple distinct roles into a single, cohesive supply chain pipeline:
+
+<p align="center">
+  <img src="assets/workflow-diagram.png" width="800" alt="Supply Chain Workflow">
+</p>
+
+1. **Customer:** Submits orders.
+2. **Logistics Coordinator:** Reviews orders, assigns vendors, and manually plans routes.
+3. **Vendor & Warehouse:** Vendors prepare goods; Warehouse Managers manage inventory and package shipments.
+4. **Customs Agent:** Reviews and approves required customs documents (e.g., Commercial Invoice, Bill of Lading) before goods leave the warehouse.
+5. **Carrier:** Picks up the approved shipment and delivers it to the customer.
+
+## 🧠 Engineering Highlights
+
+This project implements several enterprise Java patterns and technical solutions:
+
+- **Transaction Management:** Container-Managed Transactions (CMT) using `@TransactionAttribute`. `REQUIRED` allows related service operations to participate in a shared transaction, while `REQUIRES_NEW` supports independent operations that must commit separately (e.g., audit records).
+- **Scheduled Processing:** EJB `@Schedule` timers handle automated monitoring:
+  - Every 5 mins: Low-inventory reorder alerts.
+  - Every 10 mins: Customs documents pending over 12/24 hours.
+  - Every 15 mins: Delayed shipments and pending shipments overdue by 2 hours.
+  - Daily at 23:59: Vendor ratings below 3.0 generate alerts.
+- **Audit Logging:** A custom CDI interceptor binding (`@AuditLogged`) intercepts successful CREATE, UPDATE, and DELETE service operations, recording audit information across shipments, orders, inventory, and vendors.
+- **Vendor Evaluation:** Vendor ratings are calculated dynamically using a SQL `AVG()` aggregation of manual 0.0–5.0 scores, rounded to two decimal places.
+- **Role-Based Authorization:** HTTP request access is enforced through custom `AuthenticationFilter` and `AuthorizationFilter` Servlet filters with explicit path-to-role mappings. EJB method-level authorization (`@RolesAllowed`) is identified as a future improvement.
+- **Admin Approval Workflow:** Customs agents register with a `PENDING_APPROVAL` status. Logistics Coordinators can approve them to `ACTIVE` or reject them to `DISABLED`.
 
 ## ✨ Key Features
 
-- **🔐 Security & Auth:** Form-based authentication, role-based authorization, and admin approval workflows.
+- **🔐 Security & Auth:** Custom form-based login with `HttpSession` management, and Servlet Filter authorization.
 - **📦 Order & Shipment Management:** Customer order processing, shipment tracking, assignment, and status history.
-- **🏢 Vendor & Carrier Hub:** Vendor performance evaluations, carrier management, and route planning.
-- **🛂 Customs Operations:** Dedicated customs-document submission and review workflows.
-- **📊 Dashboards & Monitoring:** Role-specific dashboards, automated alerts, and scheduled supply-chain monitoring.
-- **📝 System Logging:** Advanced audit trails, exception logging, performance tracking, and system-timer records.
+- **🏢 Vendor & Carrier Hub:** Vendor performance evaluations, carrier management, and manual route planning.
+- **🛂 Customs Operations:** Document submission (Pending → Submitted → Approved/Rejected) and review workflows.
+- **📊 Dashboards & Monitoring:** Role-specific dashboards and automated EJB timer alerts.
+- **📝 System Logging:** Audit trails via CDI interceptors, exception logging, and system-timer records.
 
 ## 🛠️ Technology Stack
 
 | Category | Technologies |
 | :--- | :--- |
-| **Backend** | Java 17, Jakarta EE 10, EJB 4.0, Hibernate ORM 6.5, JPA 3.1, CDI |
-| **Frontend** | JSP, HTML, CSS, JS, Tailwind CSS 3.4, DaisyUI, Node.js |
-| **Database** | MySQL (Connector/J 9.3.0) |
-| **Testing** | JUnit 5.10, Mockito 5.11, Arquillian 1.8, GlassFish Arquillian 2.2 |
-| **Server** | GlassFish Application Server |
-| **Build** | Maven |
+| **Backend** | Java 17, Jakarta EE 10, EJB 4.0 (CMT), Hibernate ORM 6.5, JPA 3.1 |
+| **Frontend** | JSP, HTML, CSS, JS, Tailwind CSS 3.4, DaisyUI |
+| **Database** | MySQL Server 8.0 / MySQL Connector/J 9.3.0 |
+| **Testing** | JUnit 5.10, Mockito 5.11, Arquillian 1.8 (GlassFish Remote Adapter 2.2.1) |
+| **Build Tools** | Maven (uses a plugin to download Node.js 22 / npm 10 for the Tailwind CSS build) |
 
 ## 📸 System Showcase
 
@@ -58,8 +86,8 @@ The system utilizes a highly relational MySQL schema managed by Hibernate/JPA. K
 - **Users & Roles:** `users`, `roles`, `employees`, `customers`
 - **Supply Chain Core:** `shipments`, `shipment_items`, `shipment_status_history`, `route_plans`, `carriers`
 - **Inventory & Warehousing:** `warehouses`, `inventory_items`
-- **Orders:** `customer_orders`, `order_items`, `shipment_orders`
-- **Vendor Management:** `vendors`, `vendor_performance_evaluations`
+- **Orders:** `customer_orders` (Many-to-One to Customer), `order_items` (One-to-Many from Order), `shipment_orders`
+- **Vendor Management:** `vendors`, `vendor_performance_evaluations` (Many-to-One to Vendor)
 - **Customs:** `customs_documents`
 - **System Monitoring:** `audit_logs`, `exception_logs`, `alerts`, `system_timers`
 
@@ -73,17 +101,54 @@ The system utilizes a highly relational MySQL schema managed by Hibernate/JPA. K
 The application follows a traditional, robust **Enterprise Server-Side Architecture**:
 
 1. **Client Layer:** UI rendered via JSP/JSTL templates, styled with Tailwind CSS and DaisyUI.
-2. **Controller Layer (Jakarta Servlets):** Handles HTTP form requests via `@WebServlet` endpoints and routes them.
-3. **Business Logic Layer (EJB & CDI):** Requests are delegated through local CDI/EJB service interfaces to stateless session beans.
-4. **Data Access Layer (JPA/Hibernate):** DAOs manage transaction boundaries and object-relational mapping using JTA transactions.
+2. **Controller Layer (Jakarta Servlets):** Handles HTTP form requests via `@WebServlet` endpoints and routes them. Security is enforced via `AuthenticationFilter` and `AuthorizationFilter`.
+3. **Business Logic Layer (EJB):** Requests are delegated through local service interfaces to stateless session beans (e.g., `ShipmentService`, `CustomerOrderService`). Transactions are managed by the container (CMT).
+4. **Data Access Layer (JPA/Hibernate):** DAO components handle persistence operations and object-relational mapping. Database operations participate in JTA transactions managed through container-managed EJB transaction boundaries.
 5. **Database Layer:** Relational MySQL database interacting via the `jdbc/SupplyChainDB` datasource.
 
-## 🚀 Future Enhancements
+## ⚙️ Setup & Installation
 
-- [ ] Migrate to a RESTful API architecture (JAX-RS) to decouple the frontend and backend.
-- [ ] Implement WebSockets for real-time shipment tracking updates.
-- [ ] Integrate third-party shipping APIs (e.g., FedEx, DHL) for live tracking.
-- [ ] Add a dedicated mobile app for warehouse scanning.
+### Prerequisites
+- **JDK 17**
+- **Apache Maven**
+- **GlassFish Server 7** (Tested with GlassFish 7)
+- **MySQL Server 8.0**
+
+### 1. Database Setup
+1. Create a MySQL database (e.g., `globaltrade`).
+2. Execute the SQL scripts located in the `database/` folder of the repository to generate the schema and seed data.
+
+### 2. GlassFish Configuration
+1. Start your GlassFish server.
+2. Open the GlassFish Admin Console.
+3. Create a JDBC Connection Pool and a JDBC Resource named `jdbc/SupplyChainDB`.
+4. Set the database credentials in the pool properties.
+
+### 3. Build & Deploy
+1. Clone the repository.
+2. Run `mvn clean install` from the project root. The Maven build will automatically download Node.js and npm to compile the Tailwind CSS.
+3. Deploy the generated `.war` file (located in `target/`) to GlassFish.
+
+### 4. Initial Configuration
+Upon first launch, an initial Admin account is seeded in the database. Check the seed SQL script for the default credentials.
+
+> ⚠️ **Security Warning:** The default admin credentials are for local development only. If deploying to a public server, immediately change the default password.
+
+## 🧪 Testing
+
+The project includes unit and integration tests:
+- **JUnit & Mockito:** Used for unit testing business logic and mocking dependencies.
+- **Arquillian (Remote Adapter):** Used for integration testing, deploying to a remote GlassFish container to verify EJB behavior and database transactions. Note that Arquillian tests use `java:comp/UserTransaction` for test setup.
+
+## 🚀 Known Limitations & Future Enhancements
+
+*(Note: These are identified improvements to transition the project to a production-ready enterprise standard).*
+- [ ] **Security:** Replace the current unsalted SHA-256 password hashing implementation with a dedicated password-hashing algorithm such as Argon2id or BCrypt, using appropriate parameters and unique salts. Until implemented, the application is not safe for public deployment with real user credentials.
+- [ ] **Security:** Implement `@RolesAllowed` EJB method-level security (currently relies primarily on Servlet filters).
+- [ ] **Architecture:** Migrate to a RESTful API (JAX-RS) to decouple the frontend and backend.
+- [ ] **Workflow:** Automate shipment status changes upon Customs document approval (currently requires manual status updates).
+- [ ] **Features:** Implement algorithm-based route optimization (currently requires manual distance and route text input).
+- [ ] **Features:** Add WebSockets for real-time shipment tracking updates.
 
 ## 👨‍💻 Author
 
