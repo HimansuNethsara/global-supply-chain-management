@@ -19,7 +19,7 @@
 
 **GlobalTrade** is a robust, request-driven web application designed to coordinate complex supply-chain operations. It manages customers, vendors, carriers, warehouses, inventory, orders, shipments, and customs operations.
 
-The system provides strictly separated, role-based workflows tailored for Logistics Coordinators, Customs Agents, Warehouse Managers, Vendor Representatives, and Customers, ensuring data integrity and operational transparency.
+The system provides role-specific dashboards and workflows tailored for Logistics Coordinators, Customs Agents, Warehouse Managers, Vendor Representatives, and Customers. (Note: Role enforcement is currently handled at the HTTP request level via Servlet Filters, while EJB methods are largely `@PermitAll`).
 
 ## 🔄 Core Workflow
 
@@ -32,23 +32,23 @@ The system connects multiple distinct roles into a single, cohesive supply chain
 1. **Customer:** Submits orders.
 2. **Logistics Coordinator:** Reviews orders, assigns vendors, and manually plans routes.
 3. **Vendor & Warehouse:** Vendors prepare goods; Warehouse Managers manage inventory and package shipments.
-4. **Customs Agent:** Reviews and approves required customs documents (e.g., Commercial Invoice, Bill of Lading) before goods leave the warehouse.
+4. **Customs Agent:** Reviews and approves required customs documents before goods leave the warehouse.
 5. **Carrier:** Picks up the approved shipment and delivers it to the customer.
 
 ## 🧠 Engineering Highlights
 
 This project implements several enterprise Java patterns and technical solutions:
 
-- **Transaction Management:** Container-Managed Transactions (CMT) using `@TransactionAttribute`. `REQUIRED` allows related service operations to participate in a shared transaction, while `REQUIRES_NEW` supports independent operations that must commit separately (e.g., audit records).
+- **Transaction Management:** Container-Managed Transactions (CMT) using `@TransactionAttribute`. The EJB services (`ShipmentService`, `CustomerOrderService`) manage transaction boundaries. `REQUIRED` allows related service operations to participate in a shared transaction, while `REQUIRES_NEW` supports independent operations.
 - **Scheduled Processing:** EJB `@Schedule` timers handle automated monitoring:
   - Every 5 mins: Low-inventory reorder alerts.
   - Every 10 mins: Customs documents pending over 12/24 hours.
   - Every 15 mins: Delayed shipments and pending shipments overdue by 2 hours.
   - Daily at 23:59: Vendor ratings below 3.0 generate alerts.
-- **Audit Logging:** A custom CDI interceptor binding (`@AuditLogged`) intercepts successful CREATE, UPDATE, and DELETE service operations, recording audit information across shipments, orders, inventory, and vendors.
+- **Audit Logging:** A custom CDI interceptor binding (`@AuditLogged`) intercepts successful CREATE, UPDATE, DELETE, TIMER, LOGIN, and LOGOUT service operations. *(Note: Some direct DAO operations, such as admin approval, may bypass this interceptor).*
 - **Vendor Evaluation:** Vendor ratings are calculated dynamically using a SQL `AVG()` aggregation of manual 0.0–5.0 scores, rounded to two decimal places.
 - **Role-Based Authorization:** HTTP request access is enforced through custom `AuthenticationFilter` and `AuthorizationFilter` Servlet filters with explicit path-to-role mappings. EJB method-level authorization (`@RolesAllowed`) is identified as a future improvement.
-- **Admin Approval Workflow:** Customs agents register with a `PENDING_APPROVAL` status. Logistics Coordinators can approve them to `ACTIVE` or reject them to `DISABLED`.
+- **Admin Approval Workflow:** Customs agents register with a `PENDING_APPROVAL` status. Logistics Coordinators can approve them to `ACTIVE` or reject them to `DISABLED` via direct DAO operations.
 
 ## ✨ Key Features
 
@@ -67,7 +67,7 @@ This project implements several enterprise Java patterns and technical solutions
 | **Frontend** | JSP, HTML, CSS, JS, Tailwind CSS 3.4, DaisyUI |
 | **Database** | MySQL Server 8.0 / MySQL Connector/J 9.3.0 |
 | **Testing** | JUnit 5.10, Mockito 5.11, Arquillian 1.8 (GlassFish Remote Adapter 2.2.1) |
-| **Build Tools** | Maven (uses a plugin to download Node.js 22 / npm 10 for the Tailwind CSS build) |
+| **Build Tools** | Maven (configured to download Node.js 22 / npm 10 via `frontend-maven-plugin` for the Tailwind CSS build) |
 
 ## 📸 System Showcase
 
@@ -86,7 +86,7 @@ The system utilizes a highly relational MySQL schema managed by Hibernate/JPA. K
 - **Users & Roles:** `users`, `roles`, `employees`, `customers`
 - **Supply Chain Core:** `shipments`, `shipment_items`, `shipment_status_history`, `route_plans`, `carriers`
 - **Inventory & Warehousing:** `warehouses`, `inventory_items`
-- **Orders:** `customer_orders` (Many-to-One to Customer), `order_items` (One-to-Many from Order), `shipment_orders`
+- **Orders:** `customer_orders` (Many-to-One to Customer), `order_items` (Many-to-One to Order), `shipment_orders`
 - **Vendor Management:** `vendors`, `vendor_performance_evaluations` (Many-to-One to Vendor)
 - **Customs:** `customs_documents`
 - **System Monitoring:** `audit_logs`, `exception_logs`, `alerts`, `system_timers`
@@ -126,7 +126,7 @@ The application follows a traditional, robust **Enterprise Server-Side Architect
 
 ### 3. Build & Deploy
 1. Clone the repository.
-2. Run `mvn clean install` from the project root. The Maven build will automatically download Node.js and npm to compile the Tailwind CSS.
+2. Run `mvn clean install` from the project root.
 3. Deploy the generated `.war` file (located in `target/`) to GlassFish.
 
 ### 4. Initial Configuration
@@ -138,17 +138,18 @@ Upon first launch, an initial Admin account is seeded in the database. Check the
 
 The project includes unit and integration tests:
 - **JUnit & Mockito:** Used for unit testing business logic and mocking dependencies.
-- **Arquillian (Remote Adapter):** Used for integration testing, deploying to a remote GlassFish container to verify EJB behavior and database transactions. Note that Arquillian tests use `java:comp/UserTransaction` for test setup.
+- **Arquillian (Remote Adapter):** Used for integration testing, deploying to a remote GlassFish container to verify EJB behavior and database transactions. 
 
 ## 🚀 Known Limitations & Future Enhancements
 
 *(Note: These are identified improvements to transition the project to a production-ready enterprise standard).*
-- [ ] **Security:** Replace the current unsalted SHA-256 password hashing implementation with a dedicated password-hashing algorithm such as Argon2id or BCrypt, using appropriate parameters and unique salts. Until implemented, the application is not safe for public deployment with real user credentials.
-- [ ] **Security:** Implement `@RolesAllowed` EJB method-level security (currently relies primarily on Servlet filters).
+- [ ] **Security:** Replace the current unsalted SHA-256 password hashing implementation with a dedicated password-hashing algorithm such as Argon2id or BCrypt.
+- [ ] **Security:** Implement `@RolesAllowed` EJB method-level security. Currently, most EJB methods are `@PermitAll`, meaning authorization is only enforced at the HTTP filter level.
+- [ ] **Build:** Fix the Tailwind Maven configuration. The `package.json` is located in `globaltrade-web/`, but the `frontend-maven-plugin` working directory points to `globaltrade-web/src/main/webapp/`, which may prevent the CSS build from running automatically.
+- [ ] **Audit:** Extend `@AuditLogged` coverage to DAO-level operations (like admin approvals) that currently bypass the interceptor.
 - [ ] **Architecture:** Migrate to a RESTful API (JAX-RS) to decouple the frontend and backend.
-- [ ] **Workflow:** Automate shipment status changes upon Customs document approval (currently requires manual status updates).
+- [ ] **Workflow:** Automate shipment status changes upon Customs document approval.
 - [ ] **Features:** Implement algorithm-based route optimization (currently requires manual distance and route text input).
-- [ ] **Features:** Add WebSockets for real-time shipment tracking updates.
 
 ## 👨‍💻 Author
 
